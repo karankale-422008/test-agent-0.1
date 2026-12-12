@@ -98,7 +98,7 @@ test('GET /api/health, /api/config, and static files serve properly and block pa
   assert.equal(indexRes.status, 200);
   assert.match(indexRes.headers.get('content-type'), /text\/html/);
   const html = await indexRes.text();
-  assert.match(html, /Voice Chat/);
+  assert.match(html, /Voice Live/);
 
   for (const [assetPath, expectedMime] of [
     ['/styles.css', /text\/css/],
