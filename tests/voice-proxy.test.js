@@ -9,7 +9,7 @@ import {
   splitTextForTTS,
   classifyUpstreamError,
 } from '../lib/voice-proxy.js';
-import worker from '../src/worker.js';
+import netlifyApiHandler, { config as netlifyApiConfig } from '../netlify/functions/api.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -102,31 +102,20 @@ test('GET /api/health, /api/config, and static files serve properly and block pa
   assert.ok(traversalRes.status === 403 || traversalRes.status === 404);
 });
 
-test('Cloudflare Worker fetch handler routes /api/* and falls back to env.ASSETS', async () => {
-  let assetsFetched = false;
-  const env = {
-    SUPABASE_URL: 'https://worker.supabase.co',
-    SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_worker',
-    ASSETS: {
-      async fetch(req) {
-        assetsFetched = true;
-        return new Response(`asset:${new URL(req.url).pathname}`, { status: 200 });
-      },
-    },
-  };
+test('Netlify Function handler routes /api/* and returns runtime metadata and config', async () => {
+  assert.equal(netlifyApiConfig.path, '/api/*');
 
-  const healthRes = await worker.fetch(new Request('https://example.workers.dev/api/health'), env);
+  const healthRes = await netlifyApiHandler(new Request('https://example.netlify.app/api/health'));
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
-  assert.equal(health.runtime, 'cloudflare-worker');
+  assert.equal(health.ok, true);
+  assert.equal(health.runtime, 'netlify-function');
 
-  const configRes = await worker.fetch(new Request('https://example.workers.dev/api/config'), env);
+  const configRes = await netlifyApiHandler(new Request('https://example.netlify.app/api/config'));
+  assert.equal(configRes.status, 200);
   const cfg = await configRes.json();
-  assert.equal(cfg.supabaseUrl, 'https://worker.supabase.co');
-
-  const assetRes = await worker.fetch(new Request('https://example.workers.dev/'), env);
-  assert.equal(assetsFetched, true);
-  assert.equal(await assetRes.text(), 'asset:/');
+  assert.match(cfg.supabaseUrl, /^https:\/\/.+\.supabase\.co$/);
+  assert.ok(cfg.supabasePublishableKey.startsWith('sb_publishable_'));
 });
 
 test('POST /api/stt validates keys, audio, forwards to Deepgram, and handles errors', async (t) => {

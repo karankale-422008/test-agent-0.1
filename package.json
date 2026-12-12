@@ -2,20 +2,15 @@
   "name": "voice-chat-app",
   "version": "1.0.0",
   "type": "module",
-  "description": "Push-to-talk voice chat web app using Deepgram STT, OpenAI Chat Completions, Deepgram TTS, Supabase Auth/DB, and Cloudflare Workers.",
-  "main": "src/worker.js",
+  "description": "Push-to-talk voice chat web app using Deepgram STT, OpenAI Chat Completions, Deepgram TTS, Supabase Auth/DB, and Netlify.",
+  "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev:worker": "wrangler dev",
-    "deploy": "wrangler deploy",
-    "deploy:dry-run": "wrangler deploy --dry-run",
-    "types": "wrangler types",
+    "dev:netlify": "netlify dev",
+    "deploy": "netlify deploy --prod",
     "test": "node --test"
   },
   "engines": {
     "node": ">=20.0.0"
-  },
-  "devDependencies": {
-    "wrangler": "^4.86.0"
   }
 }
