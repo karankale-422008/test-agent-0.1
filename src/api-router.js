@@ -83,8 +83,16 @@ export function classifyUpstreamError(service, status, rawBody) {
     code = 'INSUFFICIENT_CREDITS';
     message = `${serviceLabel} reported insufficient account credits (HTTP 402).`;
   } else if (status === 429) {
-    code = 'RATE_LIMITED';
-    message = `${serviceLabel} rate limit or quota exceeded (HTTP 429). Please wait a moment and try again.`;
+    const upstreamCode = parsed?.error?.code || '';
+    const isQuota =
+      upstreamCode === 'insufficient_quota' || /quota|billing|credit/i.test(upstreamMessage);
+    if (isQuota) {
+      code = 'INSUFFICIENT_QUOTA';
+      message = `${serviceLabel} quota exceeded (HTTP 429): ${upstreamMessage || 'Check your plan and billing details.'}`;
+    } else {
+      code = 'RATE_LIMITED';
+      message = `${serviceLabel} rate limit exceeded (HTTP 429): ${upstreamMessage || 'Please wait a moment and try again.'}`;
+    }
   } else if (status === 400 || status === 404 || status === 422) {
     code = 'BAD_REQUEST';
     message = `${serviceLabel} request error (HTTP ${status}): ${upstreamMessage || 'Check the selected model or input parameters.'}`;

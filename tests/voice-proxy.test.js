@@ -60,6 +60,20 @@ test('classifyUpstreamError maps 401/429/500 clearly without exposing keys', () 
   assert.equal(rateErr.status, 429);
   assert.equal(rateErr.error.code, 'RATE_LIMITED');
 
+  const quotaErr = classifyUpstreamError(
+    'openai',
+    429,
+    JSON.stringify({
+      error: {
+        message: 'You exceeded your current quota, please check your plan and billing details.',
+        code: 'insufficient_quota',
+      },
+    })
+  );
+  assert.equal(quotaErr.status, 429);
+  assert.equal(quotaErr.error.code, 'INSUFFICIENT_QUOTA');
+  assert.match(quotaErr.error.message, /quota/i);
+
   const serverErr = classifyUpstreamError('deepgram-tts', 503, 'Service unavailable');
   assert.equal(serverErr.status, 503);
   assert.equal(serverErr.error.code, 'UPSTREAM_UNAVAILABLE');
