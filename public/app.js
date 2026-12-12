@@ -54,9 +54,12 @@ const els = {
   persistSessionCheckbox: document.getElementById('persistSessionCheckbox'),
   deepgramKeyInput: document.getElementById('deepgramKeyInput'),
   openaiKeyInput: document.getElementById('openaiKeyInput'),
+  llmProviderHint: document.getElementById('llmProviderHint'),
   sttModelSelect: document.getElementById('sttModelSelect'),
   sttLanguageSelect: document.getElementById('sttLanguageSelect'),
+  llmProviderSelect: document.getElementById('llmProviderSelect'),
   openaiModelSelect: document.getElementById('openaiModelSelect'),
+  customModelInput: document.getElementById('customModelInput'),
   ttsVoiceSelect: document.getElementById('ttsVoiceSelect'),
   systemPromptInput: document.getElementById('systemPromptInput'),
   resetPromptBtn: document.getElementById('resetPromptBtn'),
@@ -158,10 +161,36 @@ function loadSessionKeys() {
   }
 }
 
+function getEffectiveProvider() {
+  const selected = els.llmProviderSelect?.value || 'auto';
+  const { openaiKey } = getKeys();
+  if (openaiKey.startsWith('sk-or-')) return 'openrouter';
+  if (selected === 'openrouter' || selected === 'openai') return selected;
+  return 'openai';
+}
+
+function getSelectedModel() {
+  if (els.openaiModelSelect.value === 'custom') {
+    return els.customModelInput.value.trim() || 'openai/gpt-4o-mini';
+  }
+  return els.openaiModelSelect.value;
+}
+
 function updateKeyStatusUI() {
   const { deepgramKey, openaiKey } = getKeys();
   els.deepgramKeyInput.classList.remove('input-invalid');
   els.openaiKeyInput.classList.remove('input-invalid');
+
+  if (els.llmProviderHint) {
+    if (openaiKey.startsWith('sk-or-')) {
+      els.llmProviderHint.textContent = '(Detected: OpenRouter)';
+    } else if (openaiKey) {
+      const prov = getEffectiveProvider() === 'openrouter' ? 'OpenRouter' : 'OpenAI';
+      els.llmProviderHint.textContent = `(Using: ${prov})`;
+    } else {
+      els.llmProviderHint.textContent = '(Auto-detects sk-or-... for OpenRouter)';
+    }
+  }
 
   if (deepgramKey && openaiKey) {
     els.keyStatusBadge.textContent = 'Keys Ready';
@@ -170,7 +199,7 @@ function updateKeyStatusUI() {
     els.keyStatusBadge.textContent = 'Keys Required';
     els.keyStatusBadge.className = 'status-pill status-pill--warn';
   } else {
-    els.keyStatusBadge.textContent = deepgramKey ? 'OpenAI Key Needed' : 'Deepgram Key Needed';
+    els.keyStatusBadge.textContent = deepgramKey ? 'LLM Key Needed' : 'Deepgram Key Needed';
     els.keyStatusBadge.className = 'status-pill status-pill--warn';
   }
 }
@@ -739,8 +768,11 @@ async function runVoicePipeline(recording) {
   state.abortController = controller;
 
   const sttModel = els.sttModelSelect.value;
-  const openaiModel = els.openaiModelSelect.value;
+  const openaiModel = getSelectedModel();
+  const llmProvider = getEffectiveProvider();
   const ttsVoice = els.ttsVoiceSelect.value;
+
+  let pushedUserMessage = false;
 
   try {
     setStage('transcribing');
@@ -771,6 +803,7 @@ async function runVoicePipeline(recording) {
         : '';
 
     state.messages.push({ role: 'user', content: transcript });
+    pushedUserMessage = true;
     appendMessage({
       role: 'user',
       content: transcript,
@@ -781,6 +814,7 @@ async function runVoicePipeline(recording) {
     const chatResult = await generateReply({
       messages: state.messages,
       model: openaiModel,
+      provider: llmProvider,
       systemPrompt: els.systemPromptInput.value.trim() || DEFAULT_SYSTEM_PROMPT,
       openaiKey,
       signal: controller.signal,
@@ -789,6 +823,7 @@ async function runVoicePipeline(recording) {
     const reply = (chatResult?.reply || '').trim();
     const resolvedModel = chatResult.model || openaiModel;
     state.messages.push({ role: 'assistant', content: reply });
+    pushedUserMessage = false;
 
     setStage('synthesizing');
     const audioBlob = await synthesizeSpeech({
@@ -821,6 +856,9 @@ async function runVoicePipeline(recording) {
 
     await playAssistantBlob(audioBlob, replayBtn);
   } catch (err) {
+    if (pushedUserMessage) {
+      state.messages.pop();
+    }
     state.abortController = null;
     setStage('idle');
 
@@ -843,7 +881,7 @@ function handlePipelineError(err) {
     if (isKeyErr) {
       els.keysPanel.classList.remove('is-hidden');
       els.toggleKeysBtn.setAttribute('aria-expanded', 'true');
-      if (err.service === 'openai') {
+      if (err.service === 'openai' || err.service === 'openrouter') {
         els.openaiKeyInput.classList.add('input-invalid');
       } else {
         els.deepgramKeyInput.classList.add('input-invalid');
@@ -853,6 +891,7 @@ function handlePipelineError(err) {
     const titleMap = {
       'deepgram-stt': 'Deepgram Speech-to-Text Error',
       openai: 'OpenAI Response Error',
+      openrouter: 'OpenRouter Response Error',
       'deepgram-tts': 'Deepgram Text-to-Speech Error',
     };
 
@@ -864,7 +903,10 @@ function handlePipelineError(err) {
       onAction: isKeyErr
         ? () => {
             els.keysPanel.classList.remove('is-hidden');
-            (err.service === 'openai' ? els.openaiKeyInput : els.deepgramKeyInput).focus();
+            (err.service === 'openai' || err.service === 'openrouter'
+              ? els.openaiKeyInput
+              : els.deepgramKeyInput
+            ).focus();
           }
         : null,
     });
@@ -1011,6 +1053,14 @@ function bindEvents() {
   els.deepgramKeyInput.addEventListener('input', onKeyChanged);
   els.openaiKeyInput.addEventListener('input', onKeyChanged);
   els.persistSessionCheckbox.addEventListener('change', syncSessionStorage);
+  els.llmProviderSelect.addEventListener('change', updateKeyStatusUI);
+  els.openaiModelSelect.addEventListener('change', () => {
+    const isCustom = els.openaiModelSelect.value === 'custom';
+    els.customModelInput.classList.toggle('is-hidden', !isCustom);
+    if (isCustom) {
+      els.customModelInput.focus();
+    }
+  });
 
   document.querySelectorAll('.toggle-visibility-btn').forEach((btn) => {
     btn.addEventListener('click', () => {

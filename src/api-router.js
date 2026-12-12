@@ -46,9 +46,9 @@ export function splitTextForTTS(text, maxLength = TTS_MAX_CHUNK_CHARS) {
 }
 
 /**
- * Normalizes upstream Deepgram / OpenAI error payloads into a consistent structure.
+ * Normalizes upstream Deepgram / OpenAI / OpenRouter error payloads into a consistent structure.
  * Never includes API keys.
- * @param {'deepgram-stt' | 'openai' | 'deepgram-tts'} service
+ * @param {'deepgram-stt' | 'openai' | 'openrouter' | 'deepgram-tts'} service
  * @param {number} status
  * @param {string} rawBody
  */
@@ -71,7 +71,9 @@ export function classifyUpstreamError(service, status, rawBody) {
       ? 'Deepgram Speech-to-Text'
       : service === 'deepgram-tts'
         ? 'Deepgram Text-to-Speech'
-        : 'OpenAI';
+        : service === 'openrouter'
+          ? 'OpenRouter'
+          : 'OpenAI';
 
   let message;
   let code = 'UPSTREAM_ERROR';
@@ -329,6 +331,25 @@ async function handleStt(request, urlObj, fetchImpl) {
   });
 }
 
+function resolveChatProvider(requestedProvider, apiKey) {
+  if (requestedProvider === 'openrouter') return 'openrouter';
+  if (requestedProvider === 'openai') {
+    // Auto-route OpenRouter keys even if UI left provider at default
+    return apiKey.startsWith('sk-or-') ? 'openrouter' : 'openai';
+  }
+  return apiKey.startsWith('sk-or-') ? 'openrouter' : 'openai';
+}
+
+function resolveChatModel(provider, rawModel) {
+  const trimmed = typeof rawModel === 'string' && rawModel.trim() ? rawModel.trim() : '';
+  if (provider === 'openrouter') {
+    if (!trimmed) return 'openai/gpt-4o-mini';
+    if (!trimmed.includes('/')) return `openai/${trimmed}`;
+    return trimmed;
+  }
+  return trimmed || 'gpt-4o-mini';
+}
+
 async function handleChat(request, fetchImpl) {
   const openaiKey = sanitizeHeaderKey(request.headers.get('x-openai-key'));
   if (!openaiKey) {
@@ -336,7 +357,7 @@ async function handleChat(request, fetchImpl) {
       error: {
         code: 'MISSING_API_KEY',
         service: 'openai',
-        message: 'OpenAI API key is required. Enter your OpenAI API key in the API Keys panel.',
+        message: 'OpenAI or OpenRouter API key is required. Enter your API key in the API Keys panel.',
       },
     });
   }
@@ -354,6 +375,9 @@ async function handleChat(request, fetchImpl) {
     });
   }
 
+  const provider = resolveChatProvider(body?.provider, openaiKey);
+  const serviceName = provider === 'openrouter' ? 'openrouter' : 'openai';
+
   const rawMessages = Array.isArray(body?.messages) ? body.messages : [];
   const cleanMessages = rawMessages
     .filter(
@@ -370,14 +394,13 @@ async function handleChat(request, fetchImpl) {
     return jsonResponse(400, {
       error: {
         code: 'EMPTY_MESSAGES',
-        service: 'openai',
+        service: serviceName,
         message: 'At least one user message is required.',
       },
     });
   }
 
-  const model =
-    typeof body?.model === 'string' && body.model.trim() ? body.model.trim() : 'gpt-4o-mini';
+  const model = resolveChatModel(provider, body?.model);
   const systemPrompt =
     typeof body?.systemPrompt === 'string' && body.systemPrompt.trim()
       ? body.systemPrompt.trim()
@@ -390,34 +413,45 @@ async function handleChat(request, fetchImpl) {
     max_tokens: 450,
   };
 
+  const endpoint =
+    provider === 'openrouter'
+      ? 'https://openrouter.ai/api/v1/chat/completions'
+      : 'https://api.openai.com/v1/chat/completions';
+
+  const headers = {
+    Authorization: `Bearer ${openaiKey}`,
+    'Content-Type': 'application/json',
+  };
+  if (provider === 'openrouter') {
+    headers['HTTP-Referer'] = request.headers.get('origin') || 'https://testagent01.netlify.app';
+    headers['X-Title'] = 'Voice Chat App';
+  }
+
   let upstream;
   try {
-    upstream = await fetchWithTimeout(fetchImpl, 'https://api.openai.com/v1/chat/completions', {
+    upstream = await fetchWithTimeout(fetchImpl, endpoint, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${openaiKey}`,
-        'Content-Type': 'application/json',
-      },
+      headers,
       body: JSON.stringify(payload),
     });
   } catch (err) {
     const isTimeout = err?.name === 'AbortError' || /timed out/i.test(err?.message || '');
-    logEvent('error', 'chat_upstream_network_error', { isTimeout });
+    logEvent('error', 'chat_upstream_network_error', { provider, isTimeout });
     return jsonResponse(isTimeout ? 504 : 502, {
       error: {
         code: isTimeout ? 'UPSTREAM_TIMEOUT' : 'NETWORK_ERROR',
-        service: 'openai',
+        service: serviceName,
         message: isTimeout
-          ? 'OpenAI request timed out. Please try again.'
-          : 'Could not reach OpenAI API. Check your internet connection.',
+          ? `${provider === 'openrouter' ? 'OpenRouter' : 'OpenAI'} request timed out. Please try again.`
+          : `Could not reach ${provider === 'openrouter' ? 'OpenRouter' : 'OpenAI'} API. Check your internet connection.`,
       },
     });
   }
 
   const rawText = await upstream.text();
   if (!upstream.ok) {
-    const errInfo = classifyUpstreamError('openai', upstream.status, rawText);
-    logEvent('error', 'chat_upstream_http_error', { status: upstream.status, code: errInfo.error.code });
+    const errInfo = classifyUpstreamError(serviceName, upstream.status, rawText);
+    logEvent('error', 'chat_upstream_http_error', { provider, status: upstream.status, code: errInfo.error.code });
     return jsonResponse(errInfo.status, { error: errInfo.error });
   }
 
@@ -428,8 +462,8 @@ async function handleChat(request, fetchImpl) {
     return jsonResponse(502, {
       error: {
         code: 'INVALID_UPSTREAM_JSON',
-        service: 'openai',
-        message: 'OpenAI returned an unreadable response.',
+        service: serviceName,
+        message: `${provider === 'openrouter' ? 'OpenRouter' : 'OpenAI'} returned an unreadable response.`,
       },
     });
   }
@@ -439,17 +473,18 @@ async function handleChat(request, fetchImpl) {
     return jsonResponse(502, {
       error: {
         code: 'EMPTY_COMPLETION',
-        service: 'openai',
-        message: 'OpenAI returned an empty response.',
+        service: serviceName,
+        message: `${provider === 'openrouter' ? 'OpenRouter' : 'OpenAI'} returned an empty response.`,
       },
     });
   }
 
-  logEvent('info', 'chat_completed', { model: data.model || model, messageCount: cleanMessages.length });
+  logEvent('info', 'chat_completed', { provider, model: data.model || model, messageCount: cleanMessages.length });
 
   return jsonResponse(200, {
     reply,
     model: data.model || model,
+    provider,
     usage: data.usage || null,
   });
 }

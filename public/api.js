@@ -77,7 +77,7 @@ export async function transcribeAudio({ blob, mimeType, deepgramKey, model, lang
   return res.json();
 }
 
-export async function generateReply({ messages, model, systemPrompt, openaiKey, signal }) {
+export async function generateReply({ messages, model, provider, systemPrompt, openaiKey, signal }) {
   const res = await safeFetch(
     '/api/chat',
     {
@@ -86,14 +86,17 @@ export async function generateReply({ messages, model, systemPrompt, openaiKey, 
         'Content-Type': 'application/json',
         'x-openai-key': openaiKey,
       },
-      body: JSON.stringify({ messages, model, systemPrompt }),
+      body: JSON.stringify({ messages, model, provider, systemPrompt }),
       signal,
     },
-    'openai'
+    provider === 'openrouter' || openaiKey?.startsWith('sk-or-') ? 'openrouter' : 'openai'
   );
 
   if (!res.ok) {
-    throw await parseErrorResponse(res, 'openai');
+    throw await parseErrorResponse(
+      res,
+      provider === 'openrouter' || openaiKey?.startsWith('sk-or-') ? 'openrouter' : 'openai'
+    );
   }
 
   return res.json();

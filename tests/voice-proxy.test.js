@@ -269,6 +269,54 @@ test('POST /api/chat validates keys/messages, calls OpenAI, and maps errors', as
   assert.equal(rateJson.error.code, 'RATE_LIMITED');
 });
 
+test('POST /api/chat auto-routes sk-or- keys to OpenRouter with prefixed models', async (t) => {
+  let capturedUrl = '';
+  let capturedBody = null;
+
+  const mockFetch = async (url, options) => {
+    capturedUrl = url;
+    capturedBody = JSON.parse(options.body);
+    return new Response(
+      JSON.stringify({
+        model: capturedBody.model,
+        choices: [{ message: { content: 'Hello from OpenRouter!' } }],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const { server, baseUrl } = await startTestServer(mockFetch);
+  t.after(() => server.close());
+
+  const res = await fetch(`${baseUrl}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-openai-key': 'sk-or-v1-test-key' },
+    body: JSON.stringify({
+      provider: 'auto',
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'user', content: 'Hello' }],
+    }),
+  });
+  assert.equal(res.status, 200);
+  const json = await res.json();
+  assert.equal(json.provider, 'openrouter');
+  assert.equal(json.reply, 'Hello from OpenRouter!');
+  assert.equal(capturedUrl, 'https://openrouter.ai/api/v1/chat/completions');
+  assert.equal(capturedBody.model, 'openai/gpt-4o-mini');
+
+  const freeRes = await fetch(`${baseUrl}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-openai-key': 'sk-or-v1-test-key' },
+    body: JSON.stringify({
+      provider: 'openrouter',
+      model: 'openrouter/free',
+      messages: [{ role: 'user', content: 'Hello' }],
+    }),
+  });
+  assert.equal(freeRes.status, 200);
+  assert.equal(capturedBody.model, 'openrouter/free');
+});
+
 test('POST /api/tts chunks long text and returns concatenated audio/mpeg', async (t) => {
   let ttsCalls = 0;
 

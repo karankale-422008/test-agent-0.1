@@ -142,12 +142,15 @@
           </div>
 
           <div class="field">
-            <label for="openaiKeyInput">OpenAI API Key <span class="field-hint">(Chat Completions)</span></label>
+            <label for="openaiKeyInput">
+              OpenAI / OpenRouter Key
+              <span id="llmProviderHint" class="field-hint">(Auto-detects sk-or-... for OpenRouter)</span>
+            </label>
             <div class="input-group">
               <input
                 id="openaiKeyInput"
                 type="password"
-                placeholder="sk-..."
+                placeholder="sk-... or sk-or-v1-..."
                 autocomplete="off"
                 spellcheck="false"
               />
@@ -155,7 +158,7 @@
                 class="btn btn-icon toggle-visibility-btn"
                 type="button"
                 data-target="openaiKeyInput"
-                aria-label="Show or hide OpenAI API key"
+                aria-label="Show or hide OpenAI or OpenRouter API key"
                 title="Show / Hide"
               >
                 Show
@@ -164,7 +167,7 @@
                 class="btn btn-icon clear-key-btn"
                 type="button"
                 data-target="openaiKeyInput"
-                aria-label="Clear OpenAI API key"
+                aria-label="Clear OpenAI or OpenRouter API key"
                 title="Clear"
               >
                 &times;
@@ -207,13 +210,32 @@
           </div>
 
           <div class="field">
-            <label for="openaiModelSelect">OpenAI Model</label>
-            <select id="openaiModelSelect">
-              <option value="gpt-4o-mini" selected>gpt-4o-mini (Fast)</option>
-              <option value="gpt-4o">gpt-4o</option>
-              <option value="gpt-4.1-mini">gpt-4.1-mini</option>
-              <option value="gpt-4.1">gpt-4.1</option>
+            <label for="llmProviderSelect">LLM Provider</label>
+            <select id="llmProviderSelect">
+              <option value="auto" selected>Auto-detect (sk-or- &rarr; OpenRouter)</option>
+              <option value="openai">OpenAI</option>
+              <option value="openrouter">OpenRouter</option>
             </select>
+          </div>
+
+          <div class="field">
+            <label for="openaiModelSelect">LLM Model</label>
+            <select id="openaiModelSelect">
+              <option value="gpt-4o-mini" selected>gpt-4o-mini / openai/gpt-4o-mini</option>
+              <option value="gpt-4o">gpt-4o / openai/gpt-4o</option>
+              <option value="openrouter/free">openrouter/free (OpenRouter Auto Free)</option>
+              <option value="google/gemini-2.5-flash">google/gemini-2.5-flash (OpenRouter)</option>
+              <option value="anthropic/claude-3.5-haiku">anthropic/claude-3.5-haiku (OpenRouter)</option>
+              <option value="meta-llama/llama-3.3-70b-instruct:free">meta-llama/llama-3.3-70b-instruct:free</option>
+              <option value="custom">Custom Model ID...</option>
+            </select>
+            <input
+              id="customModelInput"
+              type="text"
+              class="is-hidden"
+              placeholder="e.g. deepseek/deepseek-chat"
+              spellcheck="false"
+            />
           </div>
 
           <div class="field">
