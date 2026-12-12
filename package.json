@@ -1,0 +1,13 @@
+{
+  "name": "voice-chat-app",
+  "version": "1.0.0",
+  "description": "Push-to-talk voice chat web app using Deepgram STT, OpenAI Chat Completions, and Deepgram TTS.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
