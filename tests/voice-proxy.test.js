@@ -317,6 +317,52 @@ test('POST /api/chat auto-routes sk-or- keys to OpenRouter with prefixed models'
   assert.equal(capturedBody.model, 'openrouter/free');
 });
 
+test('POST /api/chat supports SSE streaming responses', async (t) => {
+  const sseChunks = [
+    'data: {"model":"openai/gpt-4o-mini","choices":[{"delta":{"content":"Hello "}}]}\n\n',
+    'data: {"model":"openai/gpt-4o-mini","choices":[{"delta":{"content":"there!"}}]}\n\n',
+    'data: [DONE]\n\n',
+  ];
+
+  const mockFetch = async (_url, options) => {
+    const parsed = JSON.parse(options.body);
+    assert.equal(parsed.stream, true);
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(controller) {
+        for (const chunk of sseChunks) {
+          controller.enqueue(encoder.encode(chunk));
+        }
+        controller.close();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    });
+  };
+
+  const { server, baseUrl } = await startTestServer(mockFetch);
+  t.after(() => server.close());
+
+  const res = await fetch(`${baseUrl}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-openai-key': 'sk-or-v1-test-key' },
+    body: JSON.stringify({
+      stream: true,
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'user', content: 'Hi' }],
+    }),
+  });
+
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /text\/event-stream/);
+  const bodyText = await res.text();
+  assert.match(bodyText, /"type":"delta","text":"Hello "/);
+  assert.match(bodyText, /"type":"delta","text":"there!"/);
+  assert.match(bodyText, /"type":"done"/);
+});
+
 test('POST /api/tts chunks long text and returns concatenated audio/mpeg', async (t) => {
   let ttsCalls = 0;
 

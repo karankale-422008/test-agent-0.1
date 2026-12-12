@@ -331,6 +331,76 @@ async function handleStt(request, urlObj, fetchImpl) {
   });
 }
 
+function createNormalizedSseResponse(upstreamBody, { provider, fallbackModel }) {
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+
+  const stream = new ReadableStream({
+    async start(controller) {
+      const reader = upstreamBody.getReader();
+      let buffer = '';
+      let resolvedModel = fallbackModel;
+
+      const emit = (obj) => {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+      };
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() || '';
+
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line || !line.startsWith('data:')) continue;
+            const dataStr = line.slice(5).trim();
+            if (dataStr === '[DONE]') {
+              emit({ type: 'done', model: resolvedModel, provider });
+              controller.close();
+              return;
+            }
+            try {
+              const parsed = JSON.parse(dataStr);
+              if (parsed.model) resolvedModel = parsed.model;
+              if (parsed.error?.message) {
+                emit({ type: 'error', message: parsed.error.message });
+                controller.close();
+                return;
+              }
+              const delta = parsed?.choices?.[0]?.delta?.content;
+              if (typeof delta === 'string' && delta.length > 0) {
+                emit({ type: 'delta', text: delta, model: resolvedModel });
+              }
+            } catch {
+              // Ignore partial or non-JSON comment lines
+            }
+          }
+        }
+        emit({ type: 'done', model: resolvedModel, provider });
+        controller.close();
+      } catch (err) {
+        emit({ type: 'error', message: err?.message || 'Upstream stream interrupted.' });
+        controller.close();
+      } finally {
+        reader.releaseLock();
+      }
+    },
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
 function resolveChatProvider(requestedProvider, apiKey) {
   if (requestedProvider === 'openrouter') return 'openrouter';
   if (requestedProvider === 'openai') {
@@ -400,6 +470,7 @@ async function handleChat(request, fetchImpl) {
     });
   }
 
+  const isStreaming = Boolean(body?.stream);
   const model = resolveChatModel(provider, body?.model);
   const systemPrompt =
     typeof body?.systemPrompt === 'string' && body.systemPrompt.trim()
@@ -411,6 +482,7 @@ async function handleChat(request, fetchImpl) {
     messages: [{ role: 'system', content: systemPrompt }, ...cleanMessages],
     temperature: 0.7,
     max_tokens: 450,
+    ...(isStreaming ? { stream: true } : {}),
   };
 
   const endpoint =
@@ -448,12 +520,19 @@ async function handleChat(request, fetchImpl) {
     });
   }
 
-  const rawText = await upstream.text();
   if (!upstream.ok) {
+    const rawText = await upstream.text();
     const errInfo = classifyUpstreamError(serviceName, upstream.status, rawText);
     logEvent('error', 'chat_upstream_http_error', { provider, status: upstream.status, code: errInfo.error.code });
     return jsonResponse(errInfo.status, { error: errInfo.error });
   }
+
+  if (isStreaming && upstream.body) {
+    logEvent('info', 'chat_stream_started', { provider, model, messageCount: cleanMessages.length });
+    return createNormalizedSseResponse(upstream.body, { provider, fallbackModel: model });
+  }
+
+  const rawText = await upstream.text();
 
   let data;
   try {

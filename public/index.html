@@ -3,194 +3,240 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Voice Chat — Deepgram + OpenAI</title>
+    <title>Voice Live — Deepgram + OpenAI / OpenRouter</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
+    <div class="ambient-bg" aria-hidden="true"></div>
+
     <div class="app-shell">
       <header class="topbar">
         <div class="brand">
-          <div class="brand-icon" aria-hidden="true">
+          <div class="gemini-spark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+              <path d="M12 2C12.4 7.3 16.7 11.6 22 12C16.7 12.4 12.4 16.7 12 22C11.6 16.7 7.3 12.4 2 12C7.3 11.6 11.6 7.3 12 2Z" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <h1>Voice Live</h1>
+            <span class="subtitle">Real-time Deepgram &middot; Streaming LLM &middot; Aura-2</span>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <span id="micStatusBadge" class="status-pill" title="Microphone status">
+            Mic: Checking
+          </span>
+          <span id="callTimerBadge" class="status-pill status-pill--live is-hidden">
+            00:00
+          </span>
+          <button id="toggleKeysBtn" class="pill-btn" type="button" aria-expanded="false">
+            <span id="keyDot" class="dot dot--warn" aria-hidden="true"></span>
+            API Keys
+          </button>
+          <button id="toggleSettingsBtn" class="pill-btn" type="button" aria-expanded="false">
+            Settings
+          </button>
+          <button id="toggleHistoryBtn" class="pill-btn" type="button" aria-expanded="false">
+            History
+          </button>
+          <button id="toggleAccountBtn" class="pill-btn" type="button" aria-expanded="false">
+            Sign In
+          </button>
+        </div>
+      </header>
+
+      <div id="alertBanner" class="alert-banner is-hidden" role="alert" aria-live="assertive">
+        <div class="alert-content">
+          <strong id="alertTitle">Notice</strong>
+          <span id="alertMessage"></span>
+        </div>
+        <div class="alert-actions">
+          <button id="alertActionBtn" class="btn btn-sm is-hidden" type="button"></button>
+          <button id="alertDismissBtn" class="btn btn-icon" type="button" aria-label="Dismiss alert">&times;</button>
+        </div>
+      </div>
+
+      <div class="workspace-grid">
+        <aside id="historySidebar" class="history-sidebar is-hidden" aria-label="Saved Conversations">
+          <div class="history-header">
+            <h3>Saved Chats</h3>
+            <button id="refreshHistoryBtn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+          </div>
+          <div id="historyList" class="history-list">
+            <p class="history-empty">Sign in to view your saved conversations.</p>
+          </div>
+        </aside>
+
+        <main class="live-stage">
+          <section class="orb-hero" aria-label="Voice Live Visualizer">
+            <button
+              id="orbBtn"
+              class="orb-button"
+              type="button"
+              aria-label="Start voice call or interrupt speech"
+            >
+              <canvas id="orbCanvas" width="220" height="220" aria-hidden="true"></canvas>
+            </button>
+            <p id="stageLabel" class="stage-label">Tap Start Voice Call to talk hands-free</p>
+            <div id="liveCaption" class="live-caption is-hidden" aria-live="polite"></div>
+          </section>
+
+          <section id="conversationList" class="conversation-list" aria-live="polite">
+            <div id="emptyState" class="empty-state">
+              <p>
+                Real-time streaming voice calls: speak naturally without holding a button,
+                get instant live captions, and hear replies sentence-by-sentence as they stream.
+              </p>
+              <div class="empty-actions">
+                <button id="emptyKeysBtn" class="btn btn-secondary btn-sm" type="button">
+                  Configure API Keys
+                </button>
+                <button id="grantMicBtn" class="btn btn-ghost btn-sm" type="button">
+                  Allow Microphone
+                </button>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+
+      <footer class="call-dock" aria-label="Voice Call Controls">
+        <button
+          id="muteBtn"
+          class="dock-icon-btn is-hidden"
+          type="button"
+          aria-pressed="false"
+          title="Mute or unmute microphone"
+        >
+          <svg id="muteIcon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+            <line x1="12" y1="19" x2="12" y2="22" />
+          </svg>
+          <span id="muteLabel">Mute</span>
+        </button>
+
+        <button
+          id="callToggleBtn"
+          class="call-btn"
+          type="button"
+        >
+          <span class="call-btn-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
               <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
               <line x1="12" y1="19" x2="12" y2="22" />
             </svg>
-          </div>
-          <div>
-            <h1>Voice Chat</h1>
-            <p class="subtitle">Deepgram STT &rarr; OpenAI &rarr; Deepgram TTS</p>
-          </div>
-        </div>
-
-        <div class="topbar-actions">
-          <span id="micStatusBadge" class="status-pill" title="Microphone permission status">
-            Mic: Checking...
           </span>
-          <span id="keyStatusBadge" class="status-pill status-pill--warn">
-            Keys Required
-          </span>
-          <button id="toggleAccountBtn" class="btn btn-ghost" type="button" aria-expanded="false">
-            Sign In
-          </button>
-          <button id="toggleHistoryBtn" class="btn btn-ghost" type="button" aria-expanded="false">
-            History
-          </button>
-          <button id="toggleKeysBtn" class="btn btn-ghost" type="button" aria-expanded="true">
-            API Keys
-          </button>
-          <button id="toggleSettingsBtn" class="btn btn-ghost" type="button" aria-expanded="false">
-            Settings
-          </button>
-          <button id="clearChatBtn" class="btn btn-ghost" type="button" title="Start a new conversation">
-            New Chat
-          </button>
+          <span id="callToggleLabel">Start Voice Call</span>
+        </button>
+
+        <button
+          id="pttBtn"
+          class="dock-icon-btn"
+          type="button"
+          title="Or hold to send a single message"
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="12" cy="12" r="3" fill="currentColor" />
+          </svg>
+          <span id="pttLabel">Hold to Talk</span>
+        </button>
+
+        <button
+          id="interruptBtn"
+          class="dock-icon-btn dock-icon-btn--accent is-hidden"
+          type="button"
+          title="Interrupt AI playback"
+        >
+          <span>Interrupt</span>
+        </button>
+
+        <button
+          id="clearChatBtn"
+          class="dock-icon-btn"
+          type="button"
+          title="Start a fresh conversation"
+        >
+          <span>New Chat</span>
+        </button>
+      </footer>
+    </div>
+
+    <!-- Drawer Backdrop -->
+    <div id="drawerBackdrop" class="drawer-backdrop is-hidden"></div>
+
+    <!-- API Keys Drawer -->
+    <section id="keysPanel" class="modal-panel is-hidden" role="dialog" aria-modal="true" aria-label="API Key Configuration">
+      <div class="panel-header">
+        <div>
+          <h2>API Keys</h2>
+          <p class="panel-note">
+            Masked in memory and sent per request only—never stored on disk or logged.
+          </p>
         </div>
-      </header>
+        <button class="btn btn-icon close-modal-btn" type="button" data-close="keysPanel" aria-label="Close">&times;</button>
+      </div>
 
-      <section id="accountPanel" class="panel is-hidden" aria-label="Supabase Account">
-        <div class="panel-header">
-          <div>
-            <h2>Account &amp; Cloud Sync</h2>
-            <p id="accountPanelNote" class="panel-note">
-              Sign in with Supabase Auth to save and reload your voice conversations securely.
-            </p>
+      <div class="modal-body">
+        <div class="field">
+          <label for="deepgramKeyInput">Deepgram API Key <span class="field-hint">(Live STT + Aura-2 TTS)</span></label>
+          <div class="input-group">
+            <input
+              id="deepgramKeyInput"
+              type="password"
+              placeholder="Enter your Deepgram API key"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button class="btn btn-icon toggle-visibility-btn" type="button" data-target="deepgramKeyInput">Show</button>
+            <button class="btn btn-icon clear-key-btn" type="button" data-target="deepgramKeyInput">&times;</button>
           </div>
-          <span id="authStatusBadge" class="status-pill">Not Signed In</span>
         </div>
 
-        <form id="authForm" class="auth-form">
-          <div class="keys-grid">
-            <div class="field">
-              <label for="authEmailInput">Email</label>
-              <input
-                id="authEmailInput"
-                type="email"
-                placeholder="you@example.com"
-                autocomplete="email"
-                required
-              />
-            </div>
-            <div class="field">
-              <label for="authPasswordInput">Password</label>
-              <input
-                id="authPasswordInput"
-                type="password"
-                placeholder="Minimum 6 characters"
-                autocomplete="current-password"
-                minlength="6"
-                required
-              />
-            </div>
-          </div>
-          <div class="auth-actions">
-            <button id="signInBtn" class="btn btn-secondary" type="submit">Sign In</button>
-            <button id="signUpBtn" class="btn btn-ghost" type="button">Create Account</button>
-          </div>
-        </form>
-
-        <div id="signedInBar" class="signed-in-bar is-hidden">
-          <span>Signed in as <strong id="signedInEmail"></strong> — conversations sync automatically.</span>
-          <button id="signOutBtn" class="btn btn-ghost btn-sm" type="button">Sign Out</button>
-        </div>
-      </section>
-
-      <section id="keysPanel" class="panel" aria-label="API Key Configuration">
-        <div class="panel-header">
-          <div>
-            <h2>API Keys</h2>
-            <p class="panel-note">
-              Keys are masked, kept only in browser memory (never saved to disk or logged), and sent per request via proxy.
-            </p>
-          </div>
-          <label class="checkbox-label">
-            <input id="persistSessionCheckbox" type="checkbox" />
-            <span>Keep in this tab session (<code>sessionStorage</code>)</span>
+        <div class="field">
+          <label for="openaiKeyInput">
+            OpenAI / OpenRouter Key
+            <span id="llmProviderHint" class="field-hint">(Auto-detects sk-or-... for OpenRouter)</span>
           </label>
-        </div>
-
-        <div class="keys-grid">
-          <div class="field">
-            <label for="deepgramKeyInput">Deepgram API Key <span class="field-hint">(STT + TTS)</span></label>
-            <div class="input-group">
-              <input
-                id="deepgramKeyInput"
-                type="password"
-                placeholder="Enter your Deepgram API key"
-                autocomplete="off"
-                spellcheck="false"
-              />
-              <button
-                class="btn btn-icon toggle-visibility-btn"
-                type="button"
-                data-target="deepgramKeyInput"
-                aria-label="Show or hide Deepgram API key"
-                title="Show / Hide"
-              >
-                Show
-              </button>
-              <button
-                class="btn btn-icon clear-key-btn"
-                type="button"
-                data-target="deepgramKeyInput"
-                aria-label="Clear Deepgram API key"
-                title="Clear"
-              >
-                &times;
-              </button>
-            </div>
-          </div>
-
-          <div class="field">
-            <label for="openaiKeyInput">
-              OpenAI / OpenRouter Key
-              <span id="llmProviderHint" class="field-hint">(Auto-detects sk-or-... for OpenRouter)</span>
-            </label>
-            <div class="input-group">
-              <input
-                id="openaiKeyInput"
-                type="password"
-                placeholder="sk-... or sk-or-v1-..."
-                autocomplete="off"
-                spellcheck="false"
-              />
-              <button
-                class="btn btn-icon toggle-visibility-btn"
-                type="button"
-                data-target="openaiKeyInput"
-                aria-label="Show or hide OpenAI or OpenRouter API key"
-                title="Show / Hide"
-              >
-                Show
-              </button>
-              <button
-                class="btn btn-icon clear-key-btn"
-                type="button"
-                data-target="openaiKeyInput"
-                aria-label="Clear OpenAI or OpenRouter API key"
-                title="Clear"
-              >
-                &times;
-              </button>
-            </div>
+          <div class="input-group">
+            <input
+              id="openaiKeyInput"
+              type="password"
+              placeholder="sk-... or sk-or-v1-..."
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button class="btn btn-icon toggle-visibility-btn" type="button" data-target="openaiKeyInput">Show</button>
+            <button class="btn btn-icon clear-key-btn" type="button" data-target="openaiKeyInput">&times;</button>
           </div>
         </div>
-      </section>
 
-      <section id="settingsPanel" class="panel is-hidden" aria-label="Model and Voice Settings">
-        <div class="panel-header">
-          <div>
-            <h2>Voice &amp; Model Settings</h2>
-            <p class="panel-note">Customize Deepgram transcription, OpenAI model, and Deepgram voice synthesis.</p>
-          </div>
-          <button id="resetPromptBtn" class="btn btn-ghost btn-sm" type="button">Reset Prompt</button>
+        <label class="checkbox-label">
+          <input id="persistSessionCheckbox" type="checkbox" />
+          <span>Remember keys in this browser tab (<code>sessionStorage</code>)</span>
+        </label>
+      </div>
+    </section>
+
+    <!-- Settings Drawer -->
+    <section id="settingsPanel" class="modal-panel is-hidden" role="dialog" aria-modal="true" aria-label="Voice and Model Settings">
+      <div class="panel-header">
+        <div>
+          <h2>Voice &amp; Model Settings</h2>
+          <p class="panel-note">Tune live transcription, LLM provider/model, and voice output.</p>
         </div>
+        <button class="btn btn-icon close-modal-btn" type="button" data-close="settingsPanel" aria-label="Close">&times;</button>
+      </div>
 
+      <div class="modal-body">
         <div class="settings-grid">
           <div class="field">
             <label for="sttModelSelect">Deepgram STT Model</label>
             <select id="sttModelSelect">
-              <option value="nova-3" selected>nova-3 (Latest)</option>
+              <option value="nova-3" selected>nova-3 (Fastest &amp; Latest)</option>
               <option value="nova-2">nova-2</option>
             </select>
           </div>
@@ -205,7 +251,7 @@
               <option value="fr">French (fr)</option>
               <option value="de">German (de)</option>
               <option value="ja">Japanese (ja)</option>
-              <option value="auto">Auto-detect</option>
+              <option value="multi">Multilingual (multi)</option>
             </select>
           </div>
 
@@ -253,98 +299,55 @@
           </div>
         </div>
 
-        <div class="field system-prompt-field">
-          <label for="systemPromptInput">System Prompt</label>
-          <textarea id="systemPromptInput" rows="2"></textarea>
+        <div class="field">
+          <div class="field-row">
+            <label for="systemPromptInput">System Prompt</label>
+            <button id="resetPromptBtn" class="btn btn-ghost btn-sm" type="button">Reset Default</button>
+          </div>
+          <textarea id="systemPromptInput" rows="3"></textarea>
         </div>
-      </section>
+      </div>
+    </section>
 
-      <div id="alertBanner" class="alert-banner is-hidden" role="alert" aria-live="assertive">
-        <div class="alert-content">
-          <strong id="alertTitle">Error</strong>
-          <span id="alertMessage"></span>
+    <!-- Account Drawer -->
+    <section id="accountPanel" class="modal-panel is-hidden" role="dialog" aria-modal="true" aria-label="Supabase Account">
+      <div class="panel-header">
+        <div>
+          <h2>Account &amp; Cloud Sync</h2>
+          <p id="accountPanelNote" class="panel-note">
+            Sign in with Supabase Auth to sync your conversations across reloads.
+          </p>
         </div>
-        <div class="alert-actions">
-          <button id="alertActionBtn" class="btn btn-sm is-hidden" type="button"></button>
-          <button id="alertDismissBtn" class="btn btn-icon" type="button" aria-label="Dismiss alert">&times;</button>
+        <div class="panel-header-right">
+          <span id="authStatusBadge" class="status-pill">Not Signed In</span>
+          <button class="btn btn-icon close-modal-btn" type="button" data-close="accountPanel" aria-label="Close">&times;</button>
         </div>
       </div>
 
-      <div class="workspace-grid">
-        <aside id="historySidebar" class="history-sidebar is-hidden" aria-label="Saved Conversations">
-          <div class="history-header">
-            <h3>Saved Chats</h3>
-            <button id="refreshHistoryBtn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
-          </div>
-          <div id="historyList" class="history-list">
-            <p class="history-empty">Sign in to view your saved conversations.</p>
-          </div>
-        </aside>
-
-        <main class="chat-stage">
-          <div class="pipeline-bar" aria-label="Processing pipeline status">
-            <div class="pipeline-steps" id="pipelineSteps">
-              <span class="step" data-stage="listening">Listening</span>
-              <span class="step-arrow">&rarr;</span>
-              <span class="step" data-stage="transcribing">Transcribing</span>
-              <span class="step-arrow">&rarr;</span>
-              <span class="step" data-stage="thinking">Thinking</span>
-              <span class="step-arrow">&rarr;</span>
-              <span class="step" data-stage="synthesizing">Synthesizing</span>
-              <span class="step-arrow">&rarr;</span>
-              <span class="step" data-stage="speaking">Speaking</span>
+      <div class="modal-body">
+        <form id="authForm" class="auth-form">
+          <div class="keys-grid">
+            <div class="field">
+              <label for="authEmailInput">Email</label>
+              <input id="authEmailInput" type="email" placeholder="you@example.com" autocomplete="email" required />
             </div>
-            <button id="stopActionBtn" class="btn btn-danger btn-sm is-hidden" type="button">
-              Stop
-            </button>
-          </div>
-
-          <div id="conversationList" class="conversation-list" aria-live="polite">
-            <div id="emptyState" class="empty-state">
-              <div class="empty-orb" aria-hidden="true"></div>
-              <h3>Ready for Voice Chat</h3>
-              <p>
-                Enter your Deepgram and OpenAI API keys above, then press and hold
-                <strong>Push to Talk</strong> (or hold <kbd>Space</kbd>) to speak.
-              </p>
-              <button id="grantMicBtn" class="btn btn-secondary" type="button">
-                Check / Allow Microphone Access
-              </button>
+            <div class="field">
+              <label for="authPasswordInput">Password</label>
+              <input id="authPasswordInput" type="password" placeholder="Minimum 6 characters" autocomplete="current-password" minlength="6" required />
             </div>
           </div>
-        </main>
+          <div class="auth-actions">
+            <button id="signInBtn" class="btn btn-secondary" type="submit">Sign In</button>
+            <button id="signUpBtn" class="btn btn-ghost" type="button">Create Account</button>
+          </div>
+        </form>
+
+        <div id="signedInBar" class="signed-in-bar is-hidden">
+          <span>Signed in as <strong id="signedInEmail"></strong> — conversations sync automatically.</span>
+          <button id="signOutBtn" class="btn btn-ghost btn-sm" type="button">Sign Out</button>
+        </div>
       </div>
-
-      <footer class="ptt-dock">
-        <div class="visualizer-wrap">
-          <canvas id="waveformCanvas" width="480" height="44" aria-hidden="true"></canvas>
-          <span id="recordingTimer" class="recording-timer">00:00</span>
-        </div>
-
-        <div class="ptt-controls">
-          <button
-            id="pttBtn"
-            class="ptt-button"
-            type="button"
-            aria-label="Hold to talk"
-          >
-            <span class="ptt-pulse" aria-hidden="true"></span>
-            <span class="ptt-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                <line x1="12" y1="19" x2="12" y2="22" />
-              </svg>
-            </span>
-            <span id="pttLabel" class="ptt-label">Hold to Talk</span>
-          </button>
-        </div>
-
-        <p class="ptt-hint">
-          Hold the button or <kbd>Space</kbd> to record &middot; Release to send &middot; <kbd>Esc</kbd> to stop
-        </p>
-      </footer>
-    </div>
+    </section>
 
     <script type="module" src="/app.js"></script>
   </body>
