@@ -9,6 +9,7 @@ import {
   splitTextForTTS,
   classifyUpstreamError,
 } from '../lib/voice-proxy.js';
+import { isLikelyEcho } from '../public/audio.js';
 import netlifyApiHandler, { config as netlifyApiConfig } from '../netlify/functions/api.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -361,6 +362,15 @@ test('POST /api/chat supports SSE streaming responses', async (t) => {
   assert.match(bodyText, /"type":"delta","text":"Hello "/);
   assert.match(bodyText, /"type":"delta","text":"there!"/);
   assert.match(bodyText, /"type":"done"/);
+});
+
+test('isLikelyEcho filters AI speaker echo while allowing real user barge-in speech', () => {
+  const aiText = 'Today the weather in Tokyo is sunny with clear blue skies.';
+  assert.equal(isLikelyEcho('sunny with clear', aiText), true);
+  assert.equal(isLikelyEcho('Wait', aiText), false);
+  assert.equal(isLikelyEcho('Stop', aiText), false);
+  assert.equal(isLikelyEcho('Actually tell me about London', aiText), false);
+  assert.equal(isLikelyEcho('No wait what about tomorrow', aiText), false);
 });
 
 test('POST /api/tts chunks long text and returns concatenated audio/mpeg', async (t) => {

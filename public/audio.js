@@ -229,11 +229,62 @@ export class GeminiOrbVisualizer {
   }
 }
 
+const BARGE_IN_COMMAND_WORDS = new Set([
+  'stop',
+  'wait',
+  'hey',
+  'no',
+  'yes',
+  'hold',
+  'cancel',
+  'excuse',
+  'sorry',
+  'hello',
+  'ok',
+  'okay',
+  'listen',
+  'pause',
+  'quiet',
+]);
+
+function normalizeSpeechText(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function isLikelyEcho(spokenText, aiText) {
+  const spokenNorm = normalizeSpeechText(spokenText);
+  const aiNorm = normalizeSpeechText(aiText);
+  if (!spokenNorm || !aiNorm) return false;
+
+  const spokenWords = spokenNorm.split(' ');
+  if (spokenWords.length === 1) {
+    const word = spokenWords[0];
+    if (BARGE_IN_COMMAND_WORDS.has(word)) return false;
+    return word.length >= 6 && aiNorm.split(' ').includes(word);
+  }
+
+  if (aiNorm.includes(spokenNorm)) {
+    return true;
+  }
+
+  const aiWordSet = new Set(aiNorm.split(' '));
+  let matched = 0;
+  for (const w of spokenWords) {
+    if (aiWordSet.has(w)) matched += 1;
+  }
+  return matched / spokenWords.length >= 0.85;
+}
+
 export class LiveDeepgramCallSession {
-  constructor({ orb, onInterim, onUtterance, onConnected, onError, onClose } = {}) {
+  constructor({ orb, onInterim, onUtterance, onBargeIn, onConnected, onError, onClose } = {}) {
     this.orb = orb || null;
     this.onInterim = onInterim || (() => {});
     this.onUtterance = onUtterance || (() => {});
+    this.onBargeIn = onBargeIn || (() => {});
     this.onConnected = onConnected || (() => {});
     this.onError = onError || (() => {});
     this.onClose = onClose || (() => {});
@@ -246,7 +297,9 @@ export class LiveDeepgramCallSession {
     this.settleTimer = null;
 
     this.active = false;
-    this.pausedForPlayback = false;
+    this.aiResponding = false;
+    this.currentAiText = '';
+    this.bargeInTriggered = false;
     this.muted = false;
     this.finalParts = [];
     this.latestInterim = '';
@@ -261,7 +314,9 @@ export class LiveDeepgramCallSession {
 
     this.stop();
     this.active = true;
-    this.pausedForPlayback = false;
+    this.aiResponding = false;
+    this.currentAiText = '';
+    this.bargeInTriggered = false;
     this.muted = false;
     this.finalParts = [];
     this.latestInterim = '';
@@ -336,10 +391,8 @@ export class LiveDeepgramCallSession {
         }
         this.#startMediaRecorder();
         this.keepAliveTimer = setInterval(() => {
-          if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-            if (this.pausedForPlayback || this.muted) {
-              this.socket.send(JSON.stringify({ type: 'KeepAlive' }));
-            }
+          if (this.socket && this.socket.readyState === WebSocket.OPEN && this.muted) {
+            this.socket.send(JSON.stringify({ type: 'KeepAlive' }));
           }
         }, 4500);
         if (!settled) {
@@ -394,13 +447,7 @@ export class LiveDeepgramCallSession {
       : new MediaRecorder(this.stream);
 
     this.recorder.ondataavailable = (event) => {
-      if (
-        !this.active ||
-        this.pausedForPlayback ||
-        this.muted ||
-        !event.data ||
-        event.data.size === 0
-      ) {
+      if (!this.active || this.muted || !event.data || event.data.size === 0) {
         return;
       }
       if (this.socket && this.socket.readyState === WebSocket.OPEN) {
@@ -412,7 +459,7 @@ export class LiveDeepgramCallSession {
   }
 
   #handleMessage(raw) {
-    if (!this.active || this.pausedForPlayback || this.muted) return;
+    if (!this.active || this.muted) return;
 
     let data;
     try {
@@ -429,6 +476,18 @@ export class LiveDeepgramCallSession {
     const transcript = data?.channel?.alternatives?.[0]?.transcript;
     if (typeof transcript !== 'string') return;
     const cleaned = transcript.trim();
+
+    if (this.aiResponding) {
+      if (!cleaned) return;
+      if (isLikelyEcho(cleaned, this.currentAiText)) {
+        return;
+      }
+      if (!this.bargeInTriggered) {
+        this.bargeInTriggered = true;
+        this.aiResponding = false;
+        this.onBargeIn(cleaned);
+      }
+    }
 
     if (data.is_final) {
       if (cleaned) {
@@ -458,24 +517,36 @@ export class LiveDeepgramCallSession {
 
   #flushUtterance() {
     clearTimeout(this.settleTimer);
-    if (!this.active || this.pausedForPlayback) return;
+    if (!this.active) return;
 
     const combined = [...this.finalParts, this.latestInterim].join(' ').trim();
     this.finalParts = [];
     this.latestInterim = '';
 
     if (combined) {
+      if (this.aiResponding && isLikelyEcho(combined, this.currentAiText)) {
+        return;
+      }
       this.onUtterance(combined);
     }
   }
 
-  setPausedForPlayback(paused) {
-    this.pausedForPlayback = paused;
-    if (paused) {
+  setAiResponseState({ active, text = '' } = {}) {
+    this.aiResponding = Boolean(active);
+    this.currentAiText = text || '';
+    if (!active) {
+      this.bargeInTriggered = false;
+    } else {
+      // Clear any pre-response user transcript buffers without dropping active barge-in speech
       clearTimeout(this.settleTimer);
       this.finalParts = [];
       this.latestInterim = '';
+      this.bargeInTriggered = false;
     }
+  }
+
+  updateAiResponseText(text = '') {
+    this.currentAiText = text || '';
   }
 
   setMuted(muted) {

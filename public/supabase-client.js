@@ -22,11 +22,31 @@ export async function initSupabase() {
       }
 
       const { createClient } = await import(SUPABASE_ESM_URL);
-      supabase = createClient(url, key);
+      supabase = createClient(url, key, {
+        auth: {
+          detectSessionInUrl: true,
+          persistSession: true,
+          autoRefreshToken: true,
+        },
+      });
+
+      const urlParams = new URLSearchParams(window.location.search);
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      const oauthErr =
+        urlParams.get('error_description') ||
+        hashParams.get('error_description') ||
+        urlParams.get('error') ||
+        hashParams.get('error');
 
       const { data, error } = await supabase.auth.getSession();
-      if (error) {
-        return { client: supabase, session: null, user: null, configured: true, error: error.message };
+      if (error || oauthErr) {
+        return {
+          client: supabase,
+          session: data?.session || null,
+          user: data?.session?.user || null,
+          configured: true,
+          error: oauthErr || error.message,
+        };
       }
 
       const session = data?.session || null;
@@ -57,6 +77,18 @@ export function onAuthStateChange(callback) {
     callback(session?.user || null, session || null);
   });
   return data.subscription;
+}
+
+export async function signInWithGoogle() {
+  if (!supabase) throw new Error('Supabase is not initialized.');
+  const { data, error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo: window.location.origin,
+    },
+  });
+  if (error) throw new Error(error.message);
+  return data;
 }
 
 export async function signInWithPassword(email, password) {

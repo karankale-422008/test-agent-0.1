@@ -4,6 +4,7 @@ import {
   GeminiOrbVisualizer,
   LiveDeepgramCallSession,
   checkAudioSupport,
+  isLikelyEcho,
   queryMicPermission,
 } from './audio.js';
 import {
@@ -21,6 +22,7 @@ import {
   listConversations,
   listMessages,
   onAuthStateChange,
+  signInWithGoogle,
   signInWithPassword,
   signOut,
   signUpWithPassword,
@@ -47,6 +49,8 @@ const els = {
   drawerBackdrop: document.getElementById('drawerBackdrop'),
   accountPanel: document.getElementById('accountPanel'),
   authStatusBadge: document.getElementById('authStatusBadge'),
+  authSignedOutBlock: document.getElementById('authSignedOutBlock'),
+  googleSignInBtn: document.getElementById('googleSignInBtn'),
   authForm: document.getElementById('authForm'),
   authEmailInput: document.getElementById('authEmailInput'),
   authPasswordInput: document.getElementById('authPasswordInput'),
@@ -109,6 +113,7 @@ const state = {
   activePointerId: null,
   spaceKeyHeld: false,
   permissionState: 'unknown',
+  currentAiText: '',
 };
 
 const orb = new GeminiOrbVisualizer(els.orbCanvas);
@@ -120,6 +125,11 @@ const callSession = new LiveDeepgramCallSession({
   onConnected: () => {
     updateMicStatusUI('granted');
     setStage(state.muted ? 'muted' : 'listening');
+  },
+  onBargeIn: (previewText) => {
+    if (!state.inCall) return;
+    interruptCurrentTurn({ preserveCaption: true });
+    showLiveCaption(previewText, true);
   },
   onInterim: (text, isFinal) => {
     if (!state.inCall || state.stage === 'thinking' || state.stage === 'speaking') return;
@@ -478,7 +488,7 @@ function appendMessage({ role, content = '', metaText = '', audioBlobs = null, v
 
 async function playBlobsOnDemand(blobs, replayBtn = null) {
   if (state.inCall) {
-    callSession.setPausedForPlayback(true);
+    callSession.setAiResponseState({ active: true, text: '' });
   }
   setStage('speaking');
   await queuePlayer.playBlobList(blobs, {
@@ -506,10 +516,13 @@ async function playBlobsOnDemand(blobs, replayBtn = null) {
   });
 }
 
-function resumeAfterPlayback() {
-  hideLiveCaption();
+function resumeAfterPlayback({ preserveCaption = false } = {}) {
+  state.currentAiText = '';
+  if (!preserveCaption) {
+    hideLiveCaption();
+  }
   if (state.inCall) {
-    callSession.setPausedForPlayback(false);
+    callSession.setAiResponseState({ active: false, text: '' });
     setStage(state.muted ? 'muted' : 'listening');
   } else {
     setStage('idle');
@@ -526,8 +539,9 @@ async function streamTurnAndSpeak({ transcript, durationMs = null, confidence = 
   const llmProvider = getEffectiveProvider();
   const ttsVoice = els.ttsVoiceSelect.value;
 
+  state.currentAiText = '';
   if (state.inCall) {
-    callSession.setPausedForPlayback(true);
+    callSession.setAiResponseState({ active: true, text: '' });
   }
 
   state.messages.push({ role: 'user', content: transcript });
@@ -605,6 +619,8 @@ async function streamTurnAndSpeak({ transcript, durationMs = null, confidence = 
       onDelta: (delta, modelName) => {
         if (modelName) resolvedModel = modelName;
         streamedText += delta;
+        state.currentAiText = streamedText;
+        callSession.updateAiResponseText(streamedText);
         assistantCard.bubble.textContent = streamedText;
         showLiveCaption(streamedText, false);
         els.conversationList.scrollTop = els.conversationList.scrollHeight;
@@ -668,7 +684,13 @@ async function streamTurnAndSpeak({ transcript, durationMs = null, confidence = 
 }
 
 async function handleCallUtterance(transcript) {
-  if (!transcript || state.stage === 'thinking' || state.stage === 'speaking') return;
+  if (!transcript) return;
+  if (state.stage === 'thinking' || state.stage === 'speaking') {
+    if (isLikelyEcho(transcript, state.currentAiText)) {
+      return;
+    }
+    interruptCurrentTurn({ preserveCaption: true });
+  }
   showLiveCaption(transcript, false);
   await streamTurnAndSpeak({ transcript });
 }
@@ -731,13 +753,13 @@ function endVoiceCall({ reason = '' } = {}) {
   }
 }
 
-function interruptCurrentTurn() {
+function interruptCurrentTurn({ preserveCaption = false } = {}) {
   if (state.abortController) {
     state.abortController.abort();
     state.abortController = null;
   }
   queuePlayer.stop();
-  resumeAfterPlayback();
+  resumeAfterPlayback({ preserveCaption });
 }
 
 async function beginPushToTalk() {
@@ -901,17 +923,22 @@ function updateAuthUI() {
   }
 
   if (state.user) {
+    const displayName =
+      state.user.user_metadata?.full_name ||
+      state.user.user_metadata?.name ||
+      state.user.email ||
+      'Authenticated User';
     els.authStatusBadge.textContent = 'Synced';
     els.authStatusBadge.className = 'status-pill status-pill--ok';
-    els.toggleAccountBtn.textContent = 'Account';
-    els.authForm.classList.add('is-hidden');
+    els.toggleAccountBtn.textContent = displayName.split(' ')[0].slice(0, 14);
+    els.authSignedOutBlock.classList.add('is-hidden');
     els.signedInBar.classList.remove('is-hidden');
-    els.signedInEmail.textContent = state.user.email || 'Authenticated User';
+    els.signedInEmail.textContent = state.user.email ? `${displayName} (${state.user.email})` : displayName;
   } else {
     els.authStatusBadge.textContent = 'Not Signed In';
     els.authStatusBadge.className = 'status-pill';
     els.toggleAccountBtn.textContent = 'Sign In';
-    els.authForm.classList.remove('is-hidden');
+    els.authSignedOutBlock.classList.remove('is-hidden');
     els.signedInBar.classList.add('is-hidden');
     els.signedInEmail.textContent = '';
   }
@@ -1276,7 +1303,22 @@ function bindEvents() {
     }
   });
 
-  // Supabase Auth forms
+  // Supabase Google OAuth & Email Auth forms
+  els.googleSignInBtn.addEventListener('click', async () => {
+    hideAlert();
+    els.googleSignInBtn.disabled = true;
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      els.googleSignInBtn.disabled = false;
+      showAlert({
+        title: 'Google Sign-In Failed',
+        message: err?.message || 'Could not start Google login.',
+        variant: 'error',
+      });
+    }
+  });
+
   els.authForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     hideAlert();
@@ -1361,6 +1403,13 @@ async function init() {
   state.supabaseConfigured = sb.configured;
   state.user = sb.user;
   updateAuthUI();
+  if (sb.error) {
+    showAlert({
+      title: 'Authentication Notice',
+      message: sb.error,
+      variant: 'warning',
+    });
+  }
   if (sb.user) {
     await refreshConversationHistory();
   } else {
