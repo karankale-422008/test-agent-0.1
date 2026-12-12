@@ -6,6 +6,18 @@ import {
   queryMicPermission,
 } from './audio.js';
 import { ApiError, generateReply, synthesizeSpeech, transcribeAudio } from './api.js';
+import {
+  createConversation,
+  deleteConversation,
+  initSupabase,
+  insertMessage,
+  listConversations,
+  listMessages,
+  onAuthStateChange,
+  signInWithPassword,
+  signOut,
+  signUpWithPassword,
+} from './supabase-client.js';
 
 const DEFAULT_SYSTEM_PROMPT =
   'You are a helpful, concise voice assistant. Respond in natural, clear spoken language without markdown formatting, bullet symbols, or code blocks unless explicitly requested. Keep answers brief and conversational.';
@@ -21,9 +33,22 @@ const STAGE_ORDER = ['listening', 'transcribing', 'thinking', 'synthesizing', 's
 const els = {
   micStatusBadge: document.getElementById('micStatusBadge'),
   keyStatusBadge: document.getElementById('keyStatusBadge'),
+  toggleAccountBtn: document.getElementById('toggleAccountBtn'),
+  toggleHistoryBtn: document.getElementById('toggleHistoryBtn'),
   toggleKeysBtn: document.getElementById('toggleKeysBtn'),
   toggleSettingsBtn: document.getElementById('toggleSettingsBtn'),
   clearChatBtn: document.getElementById('clearChatBtn'),
+  accountPanel: document.getElementById('accountPanel'),
+  accountPanelNote: document.getElementById('accountPanelNote'),
+  authStatusBadge: document.getElementById('authStatusBadge'),
+  authForm: document.getElementById('authForm'),
+  authEmailInput: document.getElementById('authEmailInput'),
+  authPasswordInput: document.getElementById('authPasswordInput'),
+  signInBtn: document.getElementById('signInBtn'),
+  signUpBtn: document.getElementById('signUpBtn'),
+  signedInBar: document.getElementById('signedInBar'),
+  signedInEmail: document.getElementById('signedInEmail'),
+  signOutBtn: document.getElementById('signOutBtn'),
   keysPanel: document.getElementById('keysPanel'),
   settingsPanel: document.getElementById('settingsPanel'),
   persistSessionCheckbox: document.getElementById('persistSessionCheckbox'),
@@ -40,6 +65,9 @@ const els = {
   alertMessage: document.getElementById('alertMessage'),
   alertActionBtn: document.getElementById('alertActionBtn'),
   alertDismissBtn: document.getElementById('alertDismissBtn'),
+  historySidebar: document.getElementById('historySidebar'),
+  refreshHistoryBtn: document.getElementById('refreshHistoryBtn'),
+  historyList: document.getElementById('historyList'),
   pipelineSteps: document.getElementById('pipelineSteps'),
   stopActionBtn: document.getElementById('stopActionBtn'),
   conversationList: document.getElementById('conversationList'),
@@ -54,7 +82,10 @@ const els = {
 const state = {
   stage: 'idle', // idle | listening | transcribing | thinking | synthesizing | speaking
   messages: [], // { role: 'user' | 'assistant', content: string }
-  audioUrls: [],
+  conversationId: null,
+  conversations: [],
+  user: null,
+  supabaseConfigured: false,
   abortController: null,
   activePointerId: null,
   spaceKeyHeld: false,
@@ -75,6 +106,20 @@ function formatDuration(ms) {
   const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
   const secs = String(totalSec % 60).padStart(2, '0');
   return `${mins}:${secs}`;
+}
+
+function formatShortDate(iso) {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleString([], {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
 }
 
 function getKeys() {
@@ -153,6 +198,177 @@ function updateMicStatusUI(permState, customReason = '') {
     els.micStatusBadge.title = 'Click Check / Allow Microphone Access or hold Push to Talk';
     els.grantMicBtn.classList.remove('is-hidden');
   }
+}
+
+function updateAuthUI() {
+  if (!state.supabaseConfigured) {
+    els.authStatusBadge.textContent = 'Sync Unavailable';
+    els.authStatusBadge.className = 'status-pill status-pill--warn';
+    els.toggleAccountBtn.textContent = 'Account';
+    return;
+  }
+
+  if (state.user) {
+    els.authStatusBadge.textContent = 'Synced';
+    els.authStatusBadge.className = 'status-pill status-pill--ok';
+    els.toggleAccountBtn.textContent = 'Account';
+    els.authForm.classList.add('is-hidden');
+    els.signedInBar.classList.remove('is-hidden');
+    els.signedInEmail.textContent = state.user.email || 'Authenticated User';
+  } else {
+    els.authStatusBadge.textContent = 'Not Signed In';
+    els.authStatusBadge.className = 'status-pill';
+    els.toggleAccountBtn.textContent = 'Sign In';
+    els.authForm.classList.remove('is-hidden');
+    els.signedInBar.classList.add('is-hidden');
+    els.signedInEmail.textContent = '';
+  }
+}
+
+function renderHistoryList() {
+  els.historyList.innerHTML = '';
+
+  if (!state.supabaseConfigured) {
+    const msg = document.createElement('p');
+    msg.className = 'history-empty';
+    msg.textContent = 'Supabase sync is not configured.';
+    els.historyList.appendChild(msg);
+    return;
+  }
+
+  if (!state.user) {
+    const msg = document.createElement('p');
+    msg.className = 'history-empty';
+    msg.textContent = 'Sign in to view and reload your saved conversations.';
+    els.historyList.appendChild(msg);
+    return;
+  }
+
+  if (state.conversations.length === 0) {
+    const msg = document.createElement('p');
+    msg.className = 'history-empty';
+    msg.textContent = 'No saved conversations yet. Start speaking to save your first chat.';
+    els.historyList.appendChild(msg);
+    return;
+  }
+
+  for (const conv of state.conversations) {
+    const item = document.createElement('div');
+    item.className = `history-item${conv.id === state.conversationId ? ' is-active' : ''}`;
+
+    const mainBtn = document.createElement('button');
+    mainBtn.type = 'button';
+    mainBtn.className = 'history-item-main';
+    mainBtn.addEventListener('click', () => openSavedConversation(conv));
+
+    const title = document.createElement('span');
+    title.className = 'history-item-title';
+    title.textContent = conv.title || 'Voice Chat';
+
+    const date = document.createElement('span');
+    date.className = 'history-item-date';
+    date.textContent = formatShortDate(conv.updated_at || conv.created_at);
+
+    mainBtn.appendChild(title);
+    mainBtn.appendChild(date);
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'history-delete-btn';
+    delBtn.title = 'Delete conversation';
+    delBtn.setAttribute('aria-label', `Delete ${conv.title || 'conversation'}`);
+    delBtn.textContent = '×';
+    delBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        await deleteConversation(conv.id);
+        state.conversations = state.conversations.filter((c) => c.id !== conv.id);
+        if (state.conversationId === conv.id) {
+          resetToNewChat();
+        }
+        renderHistoryList();
+      } catch (err) {
+        showAlert({
+          title: 'Delete Failed',
+          message: err?.message || 'Could not delete conversation.',
+          variant: 'error',
+        });
+      }
+    });
+
+    item.appendChild(mainBtn);
+    item.appendChild(delBtn);
+    els.historyList.appendChild(item);
+  }
+}
+
+async function refreshConversationHistory() {
+  if (!state.user || !state.supabaseConfigured) {
+    state.conversations = [];
+    renderHistoryList();
+    return;
+  }
+  try {
+    state.conversations = await listConversations();
+    renderHistoryList();
+  } catch (err) {
+    showAlert({
+      title: 'History Sync Error',
+      message: err?.message || 'Could not load saved conversations from Supabase.',
+      variant: 'warning',
+    });
+  }
+}
+
+async function openSavedConversation(conv) {
+  stopActiveWork();
+  hideAlert();
+  try {
+    const rows = await listMessages(conv.id);
+    state.conversationId = conv.id;
+    state.messages = rows.map((r) => ({ role: r.role, content: r.content }));
+    els.conversationList.innerHTML = '';
+
+    if (rows.length === 0) {
+      els.conversationList.appendChild(els.emptyState);
+      els.emptyState.classList.remove('is-hidden');
+    } else {
+      for (const row of rows) {
+        let metaText = '';
+        if (row.role === 'user') {
+          const dur = typeof row.duration_ms === 'number' ? `${(row.duration_ms / 1000).toFixed(1)}s` : '';
+          const conf = typeof row.confidence === 'number' ? ` · ${Math.round(row.confidence * 100)}% conf` : '';
+          metaText = `${dur}${conf}`.trim();
+        } else {
+          metaText = [row.llm_model, row.tts_voice].filter(Boolean).join(' · ');
+        }
+        appendMessage({
+          role: row.role,
+          content: row.content,
+          metaText,
+          voiceForReplay: row.tts_voice || els.ttsVoiceSelect.value,
+        });
+      }
+    }
+    renderHistoryList();
+  } catch (err) {
+    showAlert({
+      title: 'Load Conversation Error',
+      message: err?.message || 'Failed to load messages for this conversation.',
+      variant: 'error',
+    });
+  }
+}
+
+function resetToNewChat() {
+  stopActiveWork();
+  state.conversationId = null;
+  state.messages = [];
+  els.conversationList.innerHTML = '';
+  els.conversationList.appendChild(els.emptyState);
+  els.emptyState.classList.remove('is-hidden');
+  renderHistoryList();
+  hideAlert();
 }
 
 function showAlert({ title, message, variant = 'error', actionLabel = '', onAction = null }) {
@@ -263,7 +479,7 @@ function ensureKeysBeforeTalk() {
   return true;
 }
 
-function appendMessage({ role, content, metaText = '', audioBlob = null }) {
+function appendMessage({ role, content, metaText = '', audioBlob = null, voiceForReplay = '' }) {
   els.emptyState.classList.add('is-hidden');
 
   const wrapper = document.createElement('div');
@@ -285,14 +501,38 @@ function appendMessage({ role, content, metaText = '', audioBlob = null }) {
 
   let replayBtn = null;
   if (role === 'assistant') {
-    if (audioBlob) {
-      replayBtn = document.createElement('button');
-      replayBtn.type = 'button';
-      replayBtn.className = 'message-action';
-      replayBtn.textContent = 'Play Audio';
-      replayBtn.addEventListener('click', () => playAssistantBlob(audioBlob, replayBtn));
-      meta.appendChild(replayBtn);
-    }
+    let cachedBlob = audioBlob;
+    replayBtn = document.createElement('button');
+    replayBtn.type = 'button';
+    replayBtn.className = 'message-action';
+    replayBtn.textContent = cachedBlob ? 'Play Audio' : 'Speak';
+    replayBtn.addEventListener('click', async () => {
+      if (cachedBlob) {
+        await playAssistantBlob(cachedBlob, replayBtn);
+        return;
+      }
+      const { deepgramKey } = getKeys();
+      if (!deepgramKey) {
+        ensureKeysBeforeTalk();
+        return;
+      }
+      replayBtn.textContent = 'Synthesizing...';
+      replayBtn.disabled = true;
+      try {
+        cachedBlob = await synthesizeSpeech({
+          text: content,
+          voice: voiceForReplay || els.ttsVoiceSelect.value,
+          deepgramKey,
+        });
+        replayBtn.disabled = false;
+        await playAssistantBlob(cachedBlob, replayBtn);
+      } catch (err) {
+        replayBtn.disabled = false;
+        replayBtn.textContent = 'Speak';
+        handlePipelineError(err);
+      }
+    });
+    meta.appendChild(replayBtn);
 
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
@@ -325,8 +565,7 @@ function appendMessage({ role, content, metaText = '', audioBlob = null }) {
 async function playAssistantBlob(blob, replayBtn = null) {
   setStage('speaking');
   const result = await player.playBlob(blob, {
-    onStart: (objectUrl) => {
-      state.audioUrls.push(objectUrl);
+    onStart: () => {
       if (replayBtn) replayBtn.textContent = 'Playing...';
     },
     onEnd: () => {
@@ -364,6 +603,56 @@ async function playAssistantBlob(blob, replayBtn = null) {
   }
 }
 
+async function persistTurnToSupabase({
+  transcript,
+  durationMs,
+  confidence,
+  sttModel,
+  reply,
+  llmModel,
+  ttsVoice,
+}) {
+  if (!state.user || !state.supabaseConfigured) return;
+
+  try {
+    if (!state.conversationId) {
+      const titleSnippet = transcript.length > 48 ? `${transcript.slice(0, 48).trim()}...` : transcript;
+      const conv = await createConversation({
+        title: titleSnippet || 'New Voice Chat',
+        sttModel,
+        openaiModel: llmModel,
+        ttsVoice,
+      });
+      state.conversationId = conv.id;
+    }
+
+    await insertMessage({
+      conversationId: state.conversationId,
+      role: 'user',
+      content: transcript,
+      durationMs: Math.round(durationMs),
+      confidence,
+      sttModel,
+    });
+
+    await insertMessage({
+      conversationId: state.conversationId,
+      role: 'assistant',
+      content: reply,
+      llmModel,
+      ttsVoice,
+    });
+
+    await refreshConversationHistory();
+  } catch (err) {
+    showAlert({
+      title: 'Cloud Save Warning',
+      message: `Reply succeeded, but saving to Supabase failed: ${err?.message || 'Unknown error'}`,
+      variant: 'warning',
+    });
+  }
+}
+
 async function beginPushToTalk() {
   if (state.stage === 'transcribing' || state.stage === 'thinking' || state.stage === 'synthesizing') {
     return;
@@ -375,7 +664,6 @@ async function beginPushToTalk() {
     return;
   }
 
-  // Barge-in: stop active AI speech immediately when user starts talking.
   if (state.stage === 'speaking' || player.isPlaying()) {
     player.stop();
   }
@@ -450,14 +738,17 @@ async function runVoicePipeline(recording) {
   const controller = new AbortController();
   state.abortController = controller;
 
+  const sttModel = els.sttModelSelect.value;
+  const openaiModel = els.openaiModelSelect.value;
+  const ttsVoice = els.ttsVoiceSelect.value;
+
   try {
-    // 1. Speech-to-Text via Deepgram
     setStage('transcribing');
     const sttResult = await transcribeAudio({
       blob: recording.blob,
       mimeType: recording.mimeType,
       deepgramKey,
-      model: els.sttModelSelect.value,
+      model: sttModel,
       language: els.sttLanguageSelect.value,
       signal: controller.signal,
     });
@@ -486,24 +777,23 @@ async function runVoicePipeline(recording) {
       metaText: `${durationLabel}${confLabel}`,
     });
 
-    // 2. Chat Completion via OpenAI
     setStage('thinking');
     const chatResult = await generateReply({
       messages: state.messages,
-      model: els.openaiModelSelect.value,
+      model: openaiModel,
       systemPrompt: els.systemPromptInput.value.trim() || DEFAULT_SYSTEM_PROMPT,
       openaiKey,
       signal: controller.signal,
     });
 
     const reply = (chatResult?.reply || '').trim();
+    const resolvedModel = chatResult.model || openaiModel;
     state.messages.push({ role: 'assistant', content: reply });
 
-    // 3. Text-to-Speech via Deepgram
     setStage('synthesizing');
     const audioBlob = await synthesizeSpeech({
       text: reply,
-      voice: els.ttsVoiceSelect.value,
+      voice: ttsVoice,
       deepgramKey,
       signal: controller.signal,
     });
@@ -511,13 +801,24 @@ async function runVoicePipeline(recording) {
     const { replayBtn } = appendMessage({
       role: 'assistant',
       content: reply,
-      metaText: `${chatResult.model || els.openaiModelSelect.value} · ${els.ttsVoiceSelect.value}`,
+      metaText: `${resolvedModel} · ${ttsVoice}`,
       audioBlob,
+      voiceForReplay: ttsVoice,
     });
 
     state.abortController = null;
 
-    // 4. Play Audio Response
+    // Persist in background without delaying audio playback
+    persistTurnToSupabase({
+      transcript,
+      durationMs: recording.durationMs,
+      confidence: sttResult.confidence,
+      sttModel,
+      reply,
+      llmModel: resolvedModel,
+      ttsVoice,
+    });
+
     await playAssistantBlob(audioBlob, replayBtn);
   } catch (err) {
     state.abortController = null;
@@ -594,7 +895,16 @@ function stopActiveWork() {
 }
 
 function bindEvents() {
-  // Panel toggles
+  els.toggleAccountBtn.addEventListener('click', () => {
+    const hidden = els.accountPanel.classList.toggle('is-hidden');
+    els.toggleAccountBtn.setAttribute('aria-expanded', String(!hidden));
+  });
+
+  els.toggleHistoryBtn.addEventListener('click', () => {
+    const hidden = els.historySidebar.classList.toggle('is-hidden');
+    els.toggleHistoryBtn.setAttribute('aria-expanded', String(!hidden));
+  });
+
   els.toggleKeysBtn.addEventListener('click', () => {
     const hidden = els.keysPanel.classList.toggle('is-hidden');
     els.toggleKeysBtn.setAttribute('aria-expanded', String(!hidden));
@@ -605,7 +915,95 @@ function bindEvents() {
     els.toggleSettingsBtn.setAttribute('aria-expanded', String(!hidden));
   });
 
-  // Key inputs & masking controls
+  els.authForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    hideAlert();
+    const email = els.authEmailInput.value.trim();
+    const password = els.authPasswordInput.value;
+    els.signInBtn.disabled = true;
+    els.signUpBtn.disabled = true;
+    try {
+      await signInWithPassword(email, password);
+      els.authPasswordInput.value = '';
+      showAlert({
+        title: 'Signed In',
+        message: `Welcome back, ${email}. Your voice chats will now sync to Supabase.`,
+        variant: 'info',
+      });
+    } catch (err) {
+      showAlert({
+        title: 'Sign-In Failed',
+        message: err?.message || 'Could not sign in.',
+        variant: 'error',
+      });
+    } finally {
+      els.signInBtn.disabled = false;
+      els.signUpBtn.disabled = false;
+    }
+  });
+
+  els.signUpBtn.addEventListener('click', async () => {
+    hideAlert();
+    const email = els.authEmailInput.value.trim();
+    const password = els.authPasswordInput.value;
+    if (!email || password.length < 6) {
+      showAlert({
+        title: 'Invalid Credentials',
+        message: 'Enter a valid email and a password of at least 6 characters.',
+        variant: 'warning',
+      });
+      return;
+    }
+    els.signInBtn.disabled = true;
+    els.signUpBtn.disabled = true;
+    try {
+      const data = await signUpWithPassword(email, password);
+      els.authPasswordInput.value = '';
+      if (data?.session) {
+        showAlert({
+          title: 'Account Created',
+          message: `Signed in as ${email}. Your voice chats are now synced.`,
+          variant: 'info',
+        });
+      } else {
+        showAlert({
+          title: 'Confirm Your Email',
+          message: `Account created for ${email}. Check your inbox to confirm your email address, then sign in.`,
+          variant: 'info',
+        });
+      }
+    } catch (err) {
+      showAlert({
+        title: 'Sign-Up Failed',
+        message: err?.message || 'Could not create account.',
+        variant: 'error',
+      });
+    } finally {
+      els.signInBtn.disabled = false;
+      els.signUpBtn.disabled = false;
+    }
+  });
+
+  els.signOutBtn.addEventListener('click', async () => {
+    try {
+      await signOut();
+      resetToNewChat();
+      showAlert({
+        title: 'Signed Out',
+        message: 'You have been signed out. Cloud sync is paused.',
+        variant: 'info',
+      });
+    } catch (err) {
+      showAlert({
+        title: 'Sign-Out Failed',
+        message: err?.message || 'Could not sign out.',
+        variant: 'error',
+      });
+    }
+  });
+
+  els.refreshHistoryBtn.addEventListener('click', refreshConversationHistory);
+
   const onKeyChanged = () => {
     updateKeyStatusUI();
     syncSessionStorage();
@@ -639,18 +1037,7 @@ function bindEvents() {
   });
 
   els.alertDismissBtn.addEventListener('click', hideAlert);
-
-  els.clearChatBtn.addEventListener('click', () => {
-    stopActiveWork();
-    state.messages = [];
-    state.audioUrls.forEach((url) => URL.revokeObjectURL(url));
-    state.audioUrls = [];
-    els.conversationList.innerHTML = '';
-    els.conversationList.appendChild(els.emptyState);
-    els.emptyState.classList.remove('is-hidden');
-    hideAlert();
-  });
-
+  els.clearChatBtn.addEventListener('click', resetToNewChat);
   els.stopActionBtn.addEventListener('click', stopActiveWork);
 
   els.grantMicBtn.addEventListener('click', async () => {
@@ -674,7 +1061,6 @@ function bindEvents() {
     }
   });
 
-  // Push-to-Talk Pointer Events
   els.pttBtn.addEventListener('pointerdown', async (e) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.preventDefault();
@@ -704,7 +1090,6 @@ function bindEvents() {
   els.pttBtn.addEventListener('pointerup', handlePointerFinish);
   els.pttBtn.addEventListener('pointercancel', handlePointerFinish);
 
-  // Keyboard Push-to-Talk (Hold Spacebar) & Escape to stop
   window.addEventListener('keydown', async (e) => {
     if (e.code === 'Escape') {
       stopActiveWork();
@@ -741,6 +1126,32 @@ async function init() {
   loadSessionKeys();
   updateKeyStatusUI();
   bindEvents();
+
+  // Initialize Supabase Auth & History
+  const sb = await initSupabase();
+  state.supabaseConfigured = sb.configured;
+  state.user = sb.user;
+  updateAuthUI();
+  if (sb.user) {
+    els.historySidebar.classList.remove('is-hidden');
+    els.toggleHistoryBtn.setAttribute('aria-expanded', 'true');
+    await refreshConversationHistory();
+  } else {
+    renderHistoryList();
+  }
+
+  onAuthStateChange(async (user) => {
+    state.user = user;
+    updateAuthUI();
+    if (user) {
+      els.historySidebar.classList.remove('is-hidden');
+      els.toggleHistoryBtn.setAttribute('aria-expanded', 'true');
+      await refreshConversationHistory();
+    } else {
+      state.conversations = [];
+      renderHistoryList();
+    }
+  });
 
   const support = checkAudioSupport();
   if (!support.supported) {

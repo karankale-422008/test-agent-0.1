@@ -1,9 +1,9 @@
-'use strict';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequestHandler } from './lib/voice-proxy.js';
 
-const http = require('node:http');
-const path = require('node:path');
-const { createRequestHandler } = require('./lib/voice-proxy');
-
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -20,6 +20,6 @@ server.on('error', (err) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Voice Chat server listening at http://localhost:${PORT}`);
+  console.log(`Voice Chat local server listening at http://localhost:${PORT}`);
   console.log('Keys entered in the browser are forwarded in-memory per request and never logged or stored on disk.');
 });

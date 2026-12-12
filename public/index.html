@@ -30,24 +30,77 @@
           <span id="keyStatusBadge" class="status-pill status-pill--warn">
             Keys Required
           </span>
+          <button id="toggleAccountBtn" class="btn btn-ghost" type="button" aria-expanded="false">
+            Sign In
+          </button>
+          <button id="toggleHistoryBtn" class="btn btn-ghost" type="button" aria-expanded="false">
+            History
+          </button>
           <button id="toggleKeysBtn" class="btn btn-ghost" type="button" aria-expanded="true">
             API Keys
           </button>
           <button id="toggleSettingsBtn" class="btn btn-ghost" type="button" aria-expanded="false">
             Settings
           </button>
-          <button id="clearChatBtn" class="btn btn-ghost" type="button" title="Clear conversation">
-            Clear Chat
+          <button id="clearChatBtn" class="btn btn-ghost" type="button" title="Start a new conversation">
+            New Chat
           </button>
         </div>
       </header>
+
+      <section id="accountPanel" class="panel is-hidden" aria-label="Supabase Account">
+        <div class="panel-header">
+          <div>
+            <h2>Account &amp; Cloud Sync</h2>
+            <p id="accountPanelNote" class="panel-note">
+              Sign in with Supabase Auth to save and reload your voice conversations securely.
+            </p>
+          </div>
+          <span id="authStatusBadge" class="status-pill">Not Signed In</span>
+        </div>
+
+        <form id="authForm" class="auth-form">
+          <div class="keys-grid">
+            <div class="field">
+              <label for="authEmailInput">Email</label>
+              <input
+                id="authEmailInput"
+                type="email"
+                placeholder="you@example.com"
+                autocomplete="email"
+                required
+              />
+            </div>
+            <div class="field">
+              <label for="authPasswordInput">Password</label>
+              <input
+                id="authPasswordInput"
+                type="password"
+                placeholder="Minimum 6 characters"
+                autocomplete="current-password"
+                minlength="6"
+                required
+              />
+            </div>
+          </div>
+          <div class="auth-actions">
+            <button id="signInBtn" class="btn btn-secondary" type="submit">Sign In</button>
+            <button id="signUpBtn" class="btn btn-ghost" type="button">Create Account</button>
+          </div>
+        </form>
+
+        <div id="signedInBar" class="signed-in-bar is-hidden">
+          <span>Signed in as <strong id="signedInEmail"></strong> — conversations sync automatically.</span>
+          <button id="signOutBtn" class="btn btn-ghost btn-sm" type="button">Sign Out</button>
+        </div>
+      </section>
 
       <section id="keysPanel" class="panel" aria-label="API Key Configuration">
         <div class="panel-header">
           <div>
             <h2>API Keys</h2>
             <p class="panel-note">
-              Keys are masked, kept only in browser memory (never saved to disk or logged), and sent per request via local proxy.
+              Keys are masked, kept only in browser memory (never saved to disk or logged), and sent per request via proxy.
             </p>
           </div>
           <label class="checkbox-label">
@@ -195,38 +248,50 @@
         </div>
       </div>
 
-      <main class="chat-stage">
-        <div class="pipeline-bar" aria-label="Processing pipeline status">
-          <div class="pipeline-steps" id="pipelineSteps">
-            <span class="step" data-stage="listening">Listening</span>
-            <span class="step-arrow">&rarr;</span>
-            <span class="step" data-stage="transcribing">Transcribing</span>
-            <span class="step-arrow">&rarr;</span>
-            <span class="step" data-stage="thinking">Thinking</span>
-            <span class="step-arrow">&rarr;</span>
-            <span class="step" data-stage="synthesizing">Synthesizing</span>
-            <span class="step-arrow">&rarr;</span>
-            <span class="step" data-stage="speaking">Speaking</span>
+      <div class="workspace-grid">
+        <aside id="historySidebar" class="history-sidebar is-hidden" aria-label="Saved Conversations">
+          <div class="history-header">
+            <h3>Saved Chats</h3>
+            <button id="refreshHistoryBtn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
           </div>
-          <button id="stopActionBtn" class="btn btn-danger btn-sm is-hidden" type="button">
-            Stop
-          </button>
-        </div>
+          <div id="historyList" class="history-list">
+            <p class="history-empty">Sign in to view your saved conversations.</p>
+          </div>
+        </aside>
 
-        <div id="conversationList" class="conversation-list" aria-live="polite">
-          <div id="emptyState" class="empty-state">
-            <div class="empty-orb" aria-hidden="true"></div>
-            <h3>Ready for Voice Chat</h3>
-            <p>
-              Enter your Deepgram and OpenAI API keys above, then press and hold
-              <strong>Push to Talk</strong> (or hold <kbd>Space</kbd>) to speak.
-            </p>
-            <button id="grantMicBtn" class="btn btn-secondary" type="button">
-              Check / Allow Microphone Access
+        <main class="chat-stage">
+          <div class="pipeline-bar" aria-label="Processing pipeline status">
+            <div class="pipeline-steps" id="pipelineSteps">
+              <span class="step" data-stage="listening">Listening</span>
+              <span class="step-arrow">&rarr;</span>
+              <span class="step" data-stage="transcribing">Transcribing</span>
+              <span class="step-arrow">&rarr;</span>
+              <span class="step" data-stage="thinking">Thinking</span>
+              <span class="step-arrow">&rarr;</span>
+              <span class="step" data-stage="synthesizing">Synthesizing</span>
+              <span class="step-arrow">&rarr;</span>
+              <span class="step" data-stage="speaking">Speaking</span>
+            </div>
+            <button id="stopActionBtn" class="btn btn-danger btn-sm is-hidden" type="button">
+              Stop
             </button>
           </div>
-        </div>
-      </main>
+
+          <div id="conversationList" class="conversation-list" aria-live="polite">
+            <div id="emptyState" class="empty-state">
+              <div class="empty-orb" aria-hidden="true"></div>
+              <h3>Ready for Voice Chat</h3>
+              <p>
+                Enter your Deepgram and OpenAI API keys above, then press and hold
+                <strong>Push to Talk</strong> (or hold <kbd>Space</kbd>) to speak.
+              </p>
+              <button id="grantMicBtn" class="btn btn-secondary" type="button">
+                Check / Allow Microphone Access
+              </button>
+            </div>
+          </div>
+        </main>
+      </div>
 
       <footer class="ptt-dock">
         <div class="visualizer-wrap">

@@ -1,21 +1,28 @@
-'use strict';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const http = require('node:http');
-const path = require('node:path');
-
-const {
+import {
   createRequestHandler,
   splitTextForTTS,
   classifyUpstreamError,
-} = require('../lib/voice-proxy');
+} from '../lib/voice-proxy.js';
+import worker from '../src/worker.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 function startTestServer(fetchImpl) {
   return new Promise((resolve) => {
     const handler = createRequestHandler({
       fetchImpl,
-      publicDir: path.join(__dirname, '..', 'public'),
+      publicDir: PUBLIC_DIR,
+      env: {
+        SUPABASE_URL: 'https://example.supabase.co',
+        SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test',
+      },
     });
     const server = http.createServer(handler);
     server.listen(0, '127.0.0.1', () => {
@@ -35,7 +42,7 @@ test('splitTextForTTS returns single chunk when within limit', () => {
 
 test('splitTextForTTS splits long text cleanly on sentence boundaries', () => {
   const sentence = 'This is a clear spoken sentence for testing chunking. ';
-  const longText = sentence.repeat(50); // > 2500 chars
+  const longText = sentence.repeat(50);
   const chunks = splitTextForTTS(longText, 500);
   assert.ok(chunks.length > 4);
   for (const chunk of chunks) {
@@ -58,7 +65,7 @@ test('classifyUpstreamError maps 401/429/500 clearly without exposing keys', () 
   assert.equal(serverErr.error.code, 'UPSTREAM_UNAVAILABLE');
 });
 
-test('GET /api/health and static files serve properly and block path traversal', async (t) => {
+test('GET /api/health, /api/config, and static files serve properly and block path traversal', async (t) => {
   const { server, baseUrl } = await startTestServer(async () => new Response('{}'));
   t.after(() => server.close());
 
@@ -66,6 +73,12 @@ test('GET /api/health and static files serve properly and block path traversal',
   assert.equal(healthRes.status, 200);
   const healthJson = await healthRes.json();
   assert.equal(healthJson.ok, true);
+
+  const configRes = await fetch(`${baseUrl}/api/config`);
+  assert.equal(configRes.status, 200);
+  const configJson = await configRes.json();
+  assert.equal(configJson.supabaseUrl, 'https://example.supabase.co');
+  assert.equal(configJson.supabasePublishableKey, 'sb_publishable_test');
 
   const indexRes = await fetch(`${baseUrl}/`);
   assert.equal(indexRes.status, 200);
@@ -78,6 +91,7 @@ test('GET /api/health and static files serve properly and block path traversal',
     ['/app.js', /application\/javascript/],
     ['/audio.js', /application\/javascript/],
     ['/api.js', /application\/javascript/],
+    ['/supabase-client.js', /application\/javascript/],
   ]) {
     const res = await fetch(`${baseUrl}${assetPath}`);
     assert.equal(res.status, 200, `${assetPath} should return 200`);
@@ -86,6 +100,33 @@ test('GET /api/health and static files serve properly and block path traversal',
 
   const traversalRes = await fetch(`${baseUrl}/../server.js`);
   assert.ok(traversalRes.status === 403 || traversalRes.status === 404);
+});
+
+test('Cloudflare Worker fetch handler routes /api/* and falls back to env.ASSETS', async () => {
+  let assetsFetched = false;
+  const env = {
+    SUPABASE_URL: 'https://worker.supabase.co',
+    SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_worker',
+    ASSETS: {
+      async fetch(req) {
+        assetsFetched = true;
+        return new Response(`asset:${new URL(req.url).pathname}`, { status: 200 });
+      },
+    },
+  };
+
+  const healthRes = await worker.fetch(new Request('https://example.workers.dev/api/health'), env);
+  assert.equal(healthRes.status, 200);
+  const health = await healthRes.json();
+  assert.equal(health.runtime, 'cloudflare-worker');
+
+  const configRes = await worker.fetch(new Request('https://example.workers.dev/api/config'), env);
+  const cfg = await configRes.json();
+  assert.equal(cfg.supabaseUrl, 'https://worker.supabase.co');
+
+  const assetRes = await worker.fetch(new Request('https://example.workers.dev/'), env);
+  assert.equal(assetsFetched, true);
+  assert.equal(await assetRes.text(), 'asset:/');
 });
 
 test('POST /api/stt validates keys, audio, forwards to Deepgram, and handles errors', async (t) => {
@@ -120,7 +161,6 @@ test('POST /api/stt validates keys, audio, forwards to Deepgram, and handles err
   const { server, baseUrl } = await startTestServer(mockFetch);
   t.after(() => server.close());
 
-  // Missing key
   const missingKeyRes = await fetch(`${baseUrl}/api/stt`, {
     method: 'POST',
     headers: { 'Content-Type': 'audio/webm' },
@@ -130,7 +170,6 @@ test('POST /api/stt validates keys, audio, forwards to Deepgram, and handles err
   const missingKeyJson = await missingKeyRes.json();
   assert.equal(missingKeyJson.error.code, 'MISSING_API_KEY');
 
-  // Empty audio
   const emptyAudioRes = await fetch(`${baseUrl}/api/stt`, {
     method: 'POST',
     headers: { 'Content-Type': 'audio/webm', 'x-deepgram-key': 'dg-test-key' },
@@ -140,7 +179,6 @@ test('POST /api/stt validates keys, audio, forwards to Deepgram, and handles err
   const emptyAudioJson = await emptyAudioRes.json();
   assert.equal(emptyAudioJson.error.code, 'EMPTY_AUDIO');
 
-  // Successful STT
   const okRes = await fetch(`${baseUrl}/api/stt?model=nova-3&language=en`, {
     method: 'POST',
     headers: { 'Content-Type': 'audio/webm', 'x-deepgram-key': 'dg-test-key' },
@@ -153,7 +191,6 @@ test('POST /api/stt validates keys, audio, forwards to Deepgram, and handles err
   assert.match(capturedUrl, /api\.deepgram\.com\/v1\/listen/);
   assert.equal(capturedHeaders.Authorization, 'Token dg-test-key');
 
-  // Upstream 401
   nextMode = 'unauth';
   const unauthRes = await fetch(`${baseUrl}/api/stt`, {
     method: 'POST',
@@ -164,7 +201,6 @@ test('POST /api/stt validates keys, audio, forwards to Deepgram, and handles err
   const unauthJson = await unauthRes.json();
   assert.equal(unauthJson.error.code, 'INVALID_API_KEY');
 
-  // Upstream network failure
   nextMode = 'network_fail';
   const netRes = await fetch(`${baseUrl}/api/stt`, {
     method: 'POST',
@@ -244,7 +280,7 @@ test('POST /api/tts chunks long text and returns concatenated audio/mpeg', async
   const { server, baseUrl } = await startTestServer(mockFetch);
   t.after(() => server.close());
 
-  const longReply = 'This is a sentence that will be synthesized into spoken audio. '.repeat(40); // > 2000 chars
+  const longReply = 'This is a sentence that will be synthesized into spoken audio. '.repeat(40);
   const res = await fetch(`${baseUrl}/api/tts`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-deepgram-key': 'dg-test-key' },
